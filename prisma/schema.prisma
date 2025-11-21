@@ -7,10 +7,308 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Add your models here
-model Example {
-  id        Int      @id @default(autoincrement())
+// ========================================
+// User & Authentication
+// ========================================
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  name      String
-} 
+
+  // Financial profile
+  monthlyIncome     Decimal?
+  paySchedule       String? // "weekly", "biweekly", "monthly"
+  nextPayDate       DateTime?
+  emergencyFundGoal Decimal?
+
+  // Relations
+  accounts                  Account[]
+  transactions              Transaction[]
+  categories                Category[]
+  tags                      Tag[]
+  budgets                   Budget[]
+  goals                     Goal[]
+  conversations             Conversation[]
+  notificationPreferences   NotificationPreference[]
+  recurringCharges          RecurringCharge[]
+}
+
+// ========================================
+// Accounts (Bank accounts, Credit Cards)
+// ========================================
+
+model Account {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Account details
+  name              String
+  type              String // "checking", "savings", "credit_card", "investment"
+  institution       String? // "Chase", "Bank of America", etc.
+  lastFourDigits    String?
+  currentBalance    Decimal
+  availableBalance  Decimal?
+
+  // Credit card specific
+  creditLimit       Decimal?
+  apr               Decimal?
+  dueDate           Int? // Day of month (1-31)
+  statementDate     Int? // Day of month (1-31)
+  minimumPayment    Decimal?
+  rewardRate        Decimal?
+
+  // Metadata
+  isActive          Boolean  @default(true)
+  color             String?  @default("#6366f1")
+  icon              String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  transactions      Transaction[]
+  recurringCharges  RecurringCharge[]
+  notes             Note[]
+
+  @@index([userId, type])
+}
+
+// ========================================
+// Transactions
+// ========================================
+
+model Transaction {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId   String
+  account     Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  // Transaction details
+  amount          Decimal
+  description     String
+  date            DateTime
+  originalText    String? // Raw transaction text
+  merchantName    String?
+
+  // Categorization
+  categoryId      String?
+  category        Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  tags            Tag[]
+
+  // AI processing
+  aiProcessed     Boolean  @default(false)
+  aiConfidence    Float?
+  aiSuggestions   Json? // Array of suggested categories with confidence scores
+
+  // Flags
+  isRecurring     Boolean  @default(false)
+  isPending       Boolean  @default(false)
+  isAnomaly       Boolean  @default(false) // Flagged by AI as unusual
+
+  // Metadata
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId, date])
+  @@index([accountId, date])
+  @@index([categoryId])
+}
+
+// ========================================
+// Categories & Tags
+// ========================================
+
+model Category {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name        String
+  color       String   @default("#6366f1")
+  icon        String?
+  type        String   @default("expense") // "expense", "income", "transfer"
+
+  // Budget tracking
+  monthlyBudget Decimal?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  transactions Transaction[]
+  budgets      Budget[]
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model Tag {
+  id           String        @id @default(cuid())
+  userId       String
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name         String
+  color        String        @default("#6366f1")
+
+  createdAt    DateTime      @default(now())
+
+  // Relations
+  transactions Transaction[]
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+// ========================================
+// Budgets & Goals
+// ========================================
+
+model Budget {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  name        String
+  amount      Decimal
+  period      String   @default("monthly") // "weekly", "monthly", "yearly"
+  startDate   DateTime
+  endDate     DateTime?
+
+  // Tracking
+  spent       Decimal  @default(0)
+  isActive    Boolean  @default(true)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, isActive])
+  @@index([categoryId])
+}
+
+model Goal {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  targetAmount Decimal
+  currentAmount Decimal @default(0)
+  targetDate  DateTime?
+  priority    Int      @default(0) // 0 = low, 1 = medium, 2 = high
+
+  type        String   @default("savings") // "savings", "debt_payoff", "emergency_fund"
+  status      String   @default("active") // "active", "completed", "paused"
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, status])
+}
+
+// ========================================
+// Recurring Charges & Subscriptions
+// ========================================
+
+model RecurringCharge {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId   String?
+  account     Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  name        String
+  amount      Decimal
+  frequency   String // "daily", "weekly", "monthly", "yearly"
+  nextDate    DateTime
+
+  isActive    Boolean  @default(true)
+  lastPaid    DateTime?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, isActive])
+  @@index([nextDate])
+}
+
+// ========================================
+// AI Consultant - Conversations & Messages
+// ========================================
+
+model Conversation {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title       String?
+  preview     String? // First message preview
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  messages    Message[]
+
+  @@index([userId, createdAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  role           String // "user", "assistant", "system"
+  content        String @db.Text
+
+  // Tool calls and results
+  toolCalls      Json? // Array of tool calls made by assistant
+  toolResults    Json? // Results from tool executions
+
+  // Metadata
+  tokens         Int?
+  model          String?
+
+  createdAt      DateTime @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+// ========================================
+// Supporting Models
+// ========================================
+
+model Note {
+  id          String   @id @default(cuid())
+  accountId   String
+  account     Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  content     String   @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([accountId])
+}
+
+model NotificationPreference {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type        String // "bill_due", "budget_alert", "low_balance", "large_transaction"
+  enabled     Boolean  @default(true)
+  threshold   Decimal?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, type])
+  @@index([userId])
+}
